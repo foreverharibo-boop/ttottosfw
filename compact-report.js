@@ -65,6 +65,19 @@ export function readCompactReport(text, parse = JSON.parse) {
     return null;
 }
 
+export function reportPlacementLines() {
+    return [
+        'Place this report after the story and reader-facing supplementary content. It need not be the final part of the response: other extensions may place their own reports before or after it. Keep each report independently closed and never nest them.',
+        'Output the specified tag and JSON literally. The extension hides the report in the interface; do not invent a separate hiding format.',
+    ];
+}
+
+export function initialSceneCollectionLines(settings = {}, kind = 'sfw') {
+    const fields = sceneCollectionFields(settings);
+    const selected = Object.entries(fields).some(([key, enabled]) => enabled && (kind === 'nsfw' || key !== 'contact'));
+    return selected ? ['For scene details, record only the selected fields in the schema below, using established facts from the latest roleplay prose and this reply. Leave unknown details empty; do not invent facts to fill the record.'] : [];
+}
+
 export function compactReportLines(kind, options, { repair = false, heatRules = [], stageRules = [], nextGuidance = '' } = {}) {
     const sfw = options.sfw ?? {}, nsfw = options.nsfw ?? {};
     const active = kind === 'nsfw' ? nsfw : sfw;
@@ -84,10 +97,15 @@ export function compactReportLines(kind, options, { repair = false, heatRules = 
     const tag = kind === 'nsfw' ? 'scene_state' : 'sfw_scene';
     return [
         repair ? 'Read the RP log and return ONLY one JSON object matching this schema:'
-            : 'STATE REPORT: End your response with exactly one state block (single-line JSON, hidden from the reader). No other scene report:',
+            : 'STATE REPORT: Output exactly one report of this tag type using the following single-line JSON schema:',
         repair ? JSON.stringify(record) : `<${tag}>${JSON.stringify(record)}</${tag}>`,
+        ...(repair ? [] : reportPlacementLines()),
+        ...(initialSceneCollectionLines(active, kind).length ? ['For selected scene-detail fields, include unchanged established facts and every relevant character/object.'] : []),
         `Write descriptive values concisely in ${sceneRecordLanguage(active)} only; keep JSON keys, enum values and character names unchanged. Do not add translations. This language rule applies ONLY to the record, not the story.`,
-        'Record facts at the END of the reply using ONLY the fields in this schema. Omit disabled fields entirely; do not relocate their descriptions into other fields. For selected fields, include unchanged facts and every relevant character/object. Unknown values stay empty; never invent facts or write unchanged/no_change acknowledgements. Escape quotes and line breaks. Bookkeeping must not change the story.',
+        repair
+            ? 'Current-state and progression/history fields must reflect facts established through the end of the supplied RP log. Keep next candidates separate as unrealized possibilities.'
+            : 'Current-state and progression/history fields must reflect events actually depicted through this reply. Keep next candidates separate as unrealized possibilities.',
+        'Use ONLY the fields in this schema. Omit disabled fields entirely; do not relocate their descriptions into other fields. Unknown values stay empty; never invent facts or write unchanged/no_change acknowledgements. Escape quotes and line breaks. Bookkeeping must not change the story.',
         ...('time' in selected ? ['Use RP time only, never the real date/clock. Preserve explicit in-story date/time (including Info_panel); otherwise keep established time context without inventing a clock time.'] : []),
         'scene_type: general/daily/conversation/romance/conflict/action/investigation; keep it unless the dominant scene changes. intensity: narrative tension 0-10, not sexual heat.',
         ...(scene.stage !== undefined ? ['scene.stage: observed narrative progression 1 setup, 2 engagement, 3 first development, 4 deepening, 5 decisive turn, 6 resolution; not sexual stage or permission to finish.'] : []),

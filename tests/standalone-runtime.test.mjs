@@ -229,3 +229,20 @@ for(const kind of ['sfw','nsfw'])test(`paired ${kind} record language follows th
  const prompt=r.env[kind].buildInjection();assert.match(prompt,kind==='sfw'?/Korean only/:/English only/);
  assert.doesNotMatch(prompt,kind==='sfw'?/English only/:/Korean only/);
 });
+
+for (const legacyPeer of [false, true]) test(`collection initialization follows selections in actual prompt (legacy=${legacyPeer})`, () => {
+    const r = setup({ legacyPeer, mode: own === 'nsfw' ? 'manual' : 'auto' });
+    for (const mode of ['off', 'none', 'partial', 'all']) {
+        const settings = r.api.getSettings();
+        settings.sceneCollection = { enabled: mode !== 'off', fields: Object.fromEntries(['location','time','environment','objects','appearance','position','holding','condition','contact'].map(key => [key, mode === 'all' || (mode === 'partial' && key === 'position')])) };
+        settings.nextBeatHints = true;
+        r.prepare();
+        const text = combined(r);
+        assert.equal(text.includes('For scene details, record only the selected fields'), mode === 'partial' || mode === 'all', mode);
+        assert.match(text, /need not be the final part/);
+        assert.match(text, /extension hides the report/);
+        assert.doesNotMatch(text, /No scene state has|No current state has|End your response with exactly|End the reply with exactly/);
+        assert.ok(schemas(r)[0]);
+        assert.equal(r.calls, 0);
+    }
+});
