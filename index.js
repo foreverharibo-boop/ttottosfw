@@ -557,7 +557,7 @@ const PROMPT_KEY = 'ttotto_sfw_continuity';
 const CHAT_STATE_KEY = 'ttottoSfw';
 const MESSAGE_EXTRA_KEY = 'ttottoSfw';
 const LOG_PREFIX = '[🫧또또SFW]';
-const EXTENSION_VERSION = '0.2.50';
+const EXTENSION_VERSION = '0.2.51';
 const CHAT_STATE_SCHEMA_VERSION = 1;
 const ALLOWED_GENERATION_TYPES = new Set(['normal', 'regenerate', 'swipe', 'continue']);
 const DEVELOPER_UNLOCK_TAPS = 7;
@@ -1168,6 +1168,8 @@ function diagnosticScope() {
 }
 function diagnosticRecord(stage, data = {}, chat = diagnosticScope()) {
     if (!diagnosticsEnabled()) return;
+    // Do not inspect chat history for diagnostics while recording is off.
+    if (typeof data === 'function') data = data();
     // Only call with structural values computed below, never API/user text.
     const values = {};
     for (const [key, value] of Object.entries(data)) {
@@ -1216,9 +1218,12 @@ function diagnosticReport() {
         current: diagnosticState(), events: diagnosticRows }, null, 2);
 }
 function renderDiagnostics() {
+    if (!uiReady || !popupOpen || activeUiTab !== 'diagnostics') return;
     try {
         const box = document.getElementById('tsf-diagnostic-log');
-        if (box) box.value = diagnosticReport();
+        // Explicit copy/download can still produce a current snapshot when stopped.
+        if (box) box.value = diagnosticsEnabled() ? diagnosticReport()
+            : diagnosticRows.length ? JSON.stringify({ recording: false, events: diagnosticRows }, null, 2) : '';
         const status = document.getElementById('tsf-diagnostic-status');
         if (status) status.textContent = `${diagnosticsEnabled() ? '기록 중' : '기록 꺼짐'} · ${diagnosticRows.length}/${DIAGNOSTIC_LIMIT}건 · 새로고침하면 지워져요`;
     } catch { /* A missing/stale diagnostics panel must not affect generation. */ }
@@ -3090,7 +3095,7 @@ function normalizeGenerationType(type) {
 function onGenerationStarted(type, options, dryRun) {
 
     if (dryRun) return;
-    diagnosticRecord('generation_started', { reason: ['normal', 'swipe', 'regenerate', 'continue', 'quiet', 'impersonate'].includes(normalizeGenerationType(type)) ? normalizeGenerationType(type) : 'unknown', ...diagnosticState() });
+    diagnosticRecord('generation_started', () => ({ reason: ['normal', 'swipe', 'regenerate', 'continue', 'quiet', 'impersonate'].includes(normalizeGenerationType(type)) ? normalizeGenerationType(type) : 'unknown', ...diagnosticState() }));
     beginSceneGeneration(type, true);
     const normalized = normalizeGenerationType(type);
     if (ALLOWED_GENERATION_TYPES.has(normalized)) {
@@ -3131,10 +3136,10 @@ function prepareSceneInjection({ consumeBridge = true, generationType } = {}) {
                 && nsfwExtensionInstalled() && nsfwExtensionOwnsScene()) {
                 const prompt = buildHandoffReport();
                 getContext().setExtensionPrompt(PROMPT_KEY, prompt, PROMPT_POSITION_IN_CHAT, 0, false, PROMPT_ROLE_SYSTEM);
-                diagnosticRecord('injection_registered', { reason: 'return_report_only', chars: prompt.length, reportInstruction: true, ...diagnosticState() });
+                diagnosticRecord('injection_registered', () => ({ reason: 'return_report_only', chars: prompt.length, reportInstruction: true, ...diagnosticState() }));
                 return;
             }
-            diagnosticRecord('injection_skipped', { reason: 'nsfw_or_rewrite', ...diagnosticState() });
+            diagnosticRecord('injection_skipped', () => ({ reason: 'nsfw_or_rewrite', ...diagnosticState() }));
             console.debug(`${LOG_PREFIX} NSFW 장면 자동 인계 — SFW 주입 생략`);
             return;
         }
@@ -3158,7 +3163,7 @@ function prepareSceneInjection({ consumeBridge = true, generationType } = {}) {
             console.debug(`${LOG_PREFIX} 수동 해제 브릿지 주입 (${prompt.length}자)`);
             return;
         }
-        if (!isSupervising()) { diagnosticRecord('injection_skipped', { reason: 'disabled', ...diagnosticState() }); return; }
+        if (!isSupervising()) { diagnosticRecord('injection_skipped', () => ({ reason: 'disabled', ...diagnosticState() })); return; }
         if (settings.slowBurnEnabled && isFullyArmed()) startSlowBurnSessionIfNeeded();
         const prompt = buildInjection();
         if (!prompt) { diagnosticRecord('injection_skipped', { reason: 'empty_prompt' }); return; }
@@ -3477,7 +3482,7 @@ function scheduleAutoRefine() {
     const settings = getSettings();
     // 개입 상태에서만 자동 보정 — 꺼진 채팅에서 호출 낭비 금지
     if (!runtimeActive || !settings.autoRefine || !isFullyArmed()) {
-        diagnosticRecord('refine_skipped', { reason: !settings.autoRefine ? 'auto_refine_off' : 'not_armed', ...diagnosticState() });
+        diagnosticRecord('refine_skipped', () => ({ reason: !settings.autoRefine ? 'auto_refine_off' : 'not_armed', ...diagnosticState() }));
         queuedRefineTarget = null;
         return;
     }
@@ -3611,7 +3616,7 @@ function handleIncomingMessage(index) {
     sharedCompactReport(message);
     const suspended = syncNsfwSuspension({ notify: true });
     if (suspended) {
-        diagnosticRecord('collection_skipped', { reason: 'nsfw_owner', message: entry.index, ...diagnosticState() });
+        diagnosticRecord('collection_skipped', () => ({ reason: 'nsfw_owner', message: entry.index, ...diagnosticState() }));
         // 현재 메시지/스와이프의 태그가 사라지기 전에 NSFW에게 전달한다.
         // NSFW 비활성 상태라면 설정을 강제로 켜거나 SFW에 대신 저장하지 않는다.
         globalThis.ttottoNsfwSceneBridge?.collect?.(message);
@@ -3631,7 +3636,7 @@ function handleIncomingMessage(index) {
     const { changed, found, state } = harvestMessage(message);
     if (diagnosticsEnabled()) {
         const saved = state ?? snapshotForMessage(message)?.state;
-        diagnosticRecord('collection_result', { message: entry.index, swipe: currentSwipeIndex(message), found, wrote: Boolean(state), stripped: changed, ...diagnosticCache(message), characters: Object.keys(saved?.characters ?? {}).length, missing: stateCompletenessIssues(saved) });
+        diagnosticRecord('collection_result', () => ({ message: entry.index, swipe: currentSwipeIndex(message), found, wrote: Boolean(state), stripped: changed, ...diagnosticCache(message), characters: Object.keys(saved?.characters ?? {}).length, missing: stateCompletenessIssues(saved) }));
     }
     if (found) {
         // 새 스냅샷이 수동 보정보다 최신이므로 수동 보정은 자연히 밀려남
@@ -3648,7 +3653,7 @@ function handleIncomingMessage(index) {
         rerenderMessage(entry.index, message);
         persistChat();
         if (diagnosticsEnabled()) {
-            diagnosticRecord('collection_settled', { message: entry.index, swipe: currentSwipeIndex(message), ...diagnosticCache(message) });
+            diagnosticRecord('collection_settled', () => ({ message: entry.index, swipe: currentSwipeIndex(message), ...diagnosticCache(message) }));
             diagnosticTrackBody(message, entry.index, 'after_collection');
         }
     }
@@ -3664,7 +3669,7 @@ function handleIncomingMessage(index) {
     const completenessIssues = found ? stateCompletenessIssues(completenessState, settings) : [];
     if (!found || completenessIssues.length) {
         const mismatch = !found && Boolean(snapshotForMessage(message)?.state);
-        if (mismatch) diagnosticRecord('cache_invalidated', { reason: 'body_signature_mismatch', message: entry.index, swipe: currentSwipeIndex(message), ...diagnosticCache(message) });
+        if (mismatch) diagnosticRecord('cache_invalidated', () => ({ reason: 'body_signature_mismatch', message: entry.index, swipe: currentSwipeIndex(message), ...diagnosticCache(message) }));
         const reason = found ? `상태 태그 불완전 (${completenessIssues.join(', ')})` : mismatch ? '저장 후 본문 불일치' : '상태 태그 누락';
         console.debug(`${LOG_PREFIX} ${reason} — 보조 AI 보정 ${settings.autoRefine ? '예약' : '비활성'}`);
         scheduleAutoRefine();
@@ -4166,8 +4171,25 @@ function refreshPromptSize(prompt) {
     });
 }
 
+// Stage controls only change pacing. Preserve the existing state editors and lists.
+function updateSlowBurnUi() {
+    if (!uiReady || !popupOpen) return;
+    if (activeUiTab === 'state') renderSlowBurnPanel(getSettings());
+    updatePromptPreview();
+    renderDiagnostics();
+}
+
+function updatePromptPreview() {
+    if (!uiReady || !popupOpen || activeUiTab !== 'state') return;
+    const preview = element('tsf-prompt-preview');
+    if (!preview || preview.hidden) return;
+    const prompt = isSupervising() ? buildInjection() : '';
+    element('tsf-prompt-text').textContent = prompt || '(지금은 주입할 내용이 없어요)';
+    refreshPromptSize(prompt);
+}
+
 function updateUi() {
-    if (!uiReady) return;
+    if (!uiReady || !popupOpen) return;
     try {
         renderSceneCollectionUi();
         const settings = getSettings();
@@ -4219,7 +4241,6 @@ function updateUi() {
             authSelect.disabled = !String(settings.refineProfileId ?? '').trim();
         }
 
-        const armed = isSupervising();
         element('tsf-header-status').textContent = !settings.enabled
             ? '꺼져 있어요'
             : !meta?.enabled
@@ -4235,15 +4256,12 @@ function updateUi() {
             ? '누락·변경 상태 복구' : '상태 다시 분석';
         element('tsf-refine').title = '선택한 보정 연결로 최신 답변을 분석합니다. 추가 AI 호출 비용이 발생합니다.';
         element('tsf-force-arm-label').textContent = isSupervising() ? '개입 해제' : '지금 개입';
-        renderStatePanel();
-        autoSizeSceneFields();
-
-        const preview = element('tsf-prompt-preview');
-        if (!preview.hidden) {
-            const prompt = armed ? buildInjection() : '';
-            element('tsf-prompt-text').textContent = prompt || '(지금은 주입할 내용이 없어요)';
-            refreshPromptSize(prompt);
+        if (activeUiTab === 'state') {
+            renderStatePanel();
+            autoSizeSceneFields();
         }
+
+        updatePromptPreview();
     } catch (error) {
         console.error(`${LOG_PREFIX} UI 갱신 실패`, error);
     }
@@ -4265,7 +4283,7 @@ function bindSetting(id, key, parser = (value) => value, after = null) {
 function bindUi() {
     bindSceneCollectionUi();
     bindSetting('tsf-diagnostics-enabled', 'diagnosticsEnabled', Boolean, () => {
-        diagnosticRecord('recording_started', diagnosticState());
+        diagnosticRecord('recording_started', () => diagnosticState());
         renderDiagnostics();
     });
     element('tsf-diagnostic-copy').addEventListener('click', () => { void copyDiagnostics(); });
@@ -4280,6 +4298,7 @@ function bindUi() {
             event.preventDefault();
             event.stopPropagation();
             setTab(button.dataset.tsfTab);
+            updateUi();
         }
     });
 
@@ -4484,7 +4503,7 @@ function bindUi() {
         const current = slowBurnStageInfo().stage ?? 0;
         meta.slowBurnStageOverride = Math.max(1, Math.min(6, current + offset));
         saveChatMeta();
-        updateUi();
+        updateSlowBurnUi();
     };
     element('tsf-slow-burn-prev').addEventListener('click', () => setSlowBurnStage(-1));
     element('tsf-slow-burn-next').addEventListener('click', () => setSlowBurnStage(1));
@@ -4500,7 +4519,7 @@ function bindUi() {
             meta.slowBurnLocked = true;
         }
         saveChatMeta();
-        updateUi();
+        updateSlowBurnUi();
     });
     element('tsf-slow-burn-auto').addEventListener('click', () => {
         const meta = getChatMeta();
